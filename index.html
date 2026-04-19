@@ -1,0 +1,1334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MediCheck — Insurance Rejection Analyzer</title>
+
+<!-- Fuse.js for fuzzy matching -->
+<script src="https://cdn.jsdelivr.net/npm/fuse.js@7.0.0/dist/fuse.min.js"></script>
+<!-- Tesseract.js for OCR -->
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<!-- PDF.js for PDF parsing -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+<style>
+  /* ========== DESIGN TOKENS ========== */
+  :root {
+    --bg: #0a0f1a;
+    --surface: #111827;
+    --surface2: #1a2235;
+    --border: #1e2d45;
+    --accent: #00d4ff;
+    --accent2: #0099bb;
+    --danger: #ff4b6e;
+    --danger-soft: rgba(255, 75, 110, 0.12);
+    --success: #00e5a0;
+    --success-soft: rgba(0, 229, 160, 0.12);
+    --warn: #ffb830;
+    --text: #e8edf5;
+    --text-muted: #6b7fa3;
+    --text-dim: #3d5070;
+    --font-display: 'DM Serif Display', Georgia, serif;
+    --font-body: 'DM Mono', 'Courier New', monospace;
+    --font-ui: 'Outfit', system-ui, sans-serif;
+    --radius: 12px;
+    --radius-lg: 20px;
+    --shadow: 0 4px 24px rgba(0,0,0,0.4);
+    --glow-accent: 0 0 20px rgba(0, 212, 255, 0.2);
+    --glow-danger: 0 0 20px rgba(255, 75, 110, 0.25);
+    --glow-success: 0 0 20px rgba(0, 229, 160, 0.25);
+  }
+
+  @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Mono:wght@300;400;500&family=Outfit:wght@300;400;500;600;700&display=swap');
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    min-height: 100vh;
+    line-height: 1.6;
+    overflow-x: hidden;
+  }
+
+  /* Background grid */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,212,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,212,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Glow orbs */
+  body::after {
+    content: '';
+    position: fixed;
+    top: -20%;
+    left: -10%;
+    width: 60%;
+    height: 60%;
+    background: radial-gradient(ellipse, rgba(0,212,255,0.04) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .page-wrap {
+    position: relative;
+    z-index: 1;
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 40px 20px 80px;
+  }
+
+  /* ===== HEADER ===== */
+  header {
+    text-align: center;
+    margin-bottom: 48px;
+    animation: fadeDown 0.7s ease both;
+  }
+
+  .header-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0,212,255,0.08);
+    border: 1px solid rgba(0,212,255,0.2);
+    border-radius: 100px;
+    padding: 6px 18px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 20px;
+  }
+
+  .header-badge .dot {
+    width: 6px;
+    height: 6px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: pulse 2s infinite;
+  }
+
+  h1 {
+    font-family: var(--font-display);
+    font-size: clamp(2rem, 5vw, 3.2rem);
+    font-weight: 400;
+    color: var(--text);
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+    margin-bottom: 12px;
+  }
+
+  h1 span {
+    color: var(--accent);
+  }
+
+  .subtitle {
+    color: var(--text-muted);
+    font-size: 15px;
+    font-weight: 300;
+    max-width: 480px;
+    margin: 0 auto;
+  }
+
+  /* ===== CARD ===== */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 28px;
+    margin-bottom: 20px;
+    box-shadow: var(--shadow);
+    animation: fadeUp 0.6s ease both;
+  }
+
+  .card-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .card-title::before {
+    content: '';
+    display: inline-block;
+    width: 3px;
+    height: 14px;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+
+  /* ===== TEXT INPUT ===== */
+  .text-section textarea {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 13.5px;
+    line-height: 1.7;
+    padding: 16px 18px;
+    resize: vertical;
+    min-height: 120px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    outline: none;
+  }
+
+  textarea:focus {
+    border-color: var(--accent2);
+    box-shadow: 0 0 0 3px rgba(0,212,255,0.08);
+  }
+
+  textarea::placeholder { color: var(--text-dim); }
+
+  /* ===== DIVIDER ===== */
+  .or-divider {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin: 20px 0;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .or-divider::before, .or-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  /* ===== DROPZONE ===== */
+  .dropzone {
+    border: 2px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 36px 24px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    background: var(--surface2);
+    position: relative;
+  }
+
+  .dropzone:hover, .dropzone.drag-over {
+    border-color: var(--accent2);
+    background: rgba(0,212,255,0.04);
+    box-shadow: var(--glow-accent);
+  }
+
+  .dropzone input[type="file"] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+    width: 100%;
+    height: 100%;
+  }
+
+  .drop-icon {
+    font-size: 36px;
+    margin-bottom: 12px;
+    display: block;
+  }
+
+  .drop-text {
+    font-size: 14px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .drop-text strong { color: var(--accent); cursor: pointer; }
+
+  .drop-formats {
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--font-body);
+    letter-spacing: 0.05em;
+  }
+
+  .file-preview {
+    display: none;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    background: rgba(0,212,255,0.06);
+    border: 1px solid rgba(0,212,255,0.15);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13px;
+    color: var(--accent);
+  }
+
+  .file-preview.show { display: flex; }
+
+  .file-preview .remove-file {
+    margin-left: auto;
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 16px;
+    padding: 0;
+    line-height: 1;
+  }
+
+  .file-preview .remove-file:hover { color: var(--danger); }
+
+  /* ===== ANALYZE BUTTON ===== */
+  .btn-analyze {
+    width: 100%;
+    padding: 16px 24px;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent2) 100%);
+    border: none;
+    border-radius: var(--radius);
+    color: #0a0f1a;
+    font-family: var(--font-ui);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    margin-top: 20px;
+    box-shadow: 0 4px 20px rgba(0,212,255,0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .btn-analyze:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 28px rgba(0,212,255,0.4);
+  }
+
+  .btn-analyze:active { transform: translateY(0); }
+
+  .btn-analyze:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  /* ===== SPINNER ===== */
+  .spinner {
+    width: 18px;
+    height: 18px;
+    border: 2px solid rgba(10,15,26,0.3);
+    border-top-color: #0a0f1a;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    display: none;
+  }
+
+  .loading .spinner { display: block; }
+  .loading .btn-text { display: none; }
+
+  /* ===== OCR PROGRESS ===== */
+  .ocr-progress {
+    display: none;
+    margin-top: 14px;
+    padding: 14px 18px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  .ocr-progress.show { display: block; }
+
+  .ocr-progress-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+    font-family: var(--font-body);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .progress-bar-wrap {
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .progress-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    border-radius: 2px;
+    transition: width 0.3s ease;
+    width: 0%;
+  }
+
+  /* ===== RESULTS ===== */
+  .results-section {
+    display: none;
+    animation: fadeUp 0.5s ease both;
+  }
+
+  .results-section.show { display: block; }
+
+  /* Verdict banner */
+  .verdict-banner {
+    border-radius: var(--radius-lg);
+    padding: 28px 32px;
+    margin-bottom: 20px;
+    display: flex;
+    align-items: flex-start;
+    gap: 20px;
+    border: 1px solid;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .verdict-banner::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    opacity: 0.05;
+    background: radial-gradient(ellipse at top left, white 0%, transparent 70%);
+  }
+
+  .verdict-banner.rejected {
+    background: var(--danger-soft);
+    border-color: rgba(255,75,110,0.35);
+    box-shadow: var(--glow-danger);
+  }
+
+  .verdict-banner.approved {
+    background: var(--success-soft);
+    border-color: rgba(0,229,160,0.35);
+    box-shadow: var(--glow-success);
+  }
+
+  .verdict-icon {
+    font-size: 42px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .verdict-text h2 {
+    font-family: var(--font-display);
+    font-size: 1.8rem;
+    font-weight: 400;
+    margin-bottom: 4px;
+  }
+
+  .verdict-banner.rejected .verdict-text h2 { color: var(--danger); }
+  .verdict-banner.approved .verdict-text h2 { color: var(--success); }
+
+  .verdict-text p {
+    color: var(--text-muted);
+    font-size: 14px;
+    font-weight: 300;
+  }
+
+  /* Matches list */
+  .matches-grid {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+
+  .match-item {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--danger);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    animation: slideIn 0.4s ease both;
+  }
+
+  .match-item-icon {
+    font-size: 20px;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .match-item-body { flex: 1; }
+
+  .match-disease {
+    font-weight: 600;
+    font-size: 14.5px;
+    color: var(--text);
+    margin-bottom: 3px;
+  }
+
+  .match-category {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-body);
+    letter-spacing: 0.05em;
+  }
+
+  .match-found-text {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 4px;
+    font-family: var(--font-body);
+  }
+
+  .match-found-text .found-word {
+    color: var(--warn);
+    font-weight: 500;
+  }
+
+  .confidence-badge {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-family: var(--font-body);
+    padding: 3px 10px;
+    border-radius: 100px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+  }
+
+  .confidence-high {
+    background: rgba(255,75,110,0.15);
+    color: var(--danger);
+    border: 1px solid rgba(255,75,110,0.3);
+  }
+
+  .confidence-medium {
+    background: rgba(255,184,48,0.12);
+    color: var(--warn);
+    border: 1px solid rgba(255,184,48,0.3);
+  }
+
+  .confidence-low {
+    background: rgba(107,127,163,0.15);
+    color: var(--text-muted);
+    border: 1px solid rgba(107,127,163,0.2);
+  }
+
+  /* Combo warning */
+  .combo-warning {
+    background: rgba(255,184,48,0.08);
+    border: 1px solid rgba(255,184,48,0.25);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    margin-bottom: 20px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+  }
+
+  .combo-warning-icon { font-size: 22px; flex-shrink: 0; }
+
+  .combo-warning-body h4 {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--warn);
+    margin-bottom: 4px;
+  }
+
+  .combo-warning-body p {
+    font-size: 13px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+
+  .combo-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .combo-pill {
+    font-size: 11px;
+    padding: 3px 10px;
+    background: rgba(255,184,48,0.1);
+    border: 1px solid rgba(255,184,48,0.25);
+    border-radius: 100px;
+    color: var(--warn);
+    font-family: var(--font-body);
+    font-weight: 500;
+  }
+
+  /* Highlighted extract */
+  .extracted-section .card-title { margin-bottom: 12px; }
+
+  #highlightedText {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    font-family: var(--font-body);
+    font-size: 13px;
+    line-height: 1.8;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 200px;
+    overflow-y: auto;
+  }
+
+  #highlightedText mark {
+    background: rgba(255,75,110,0.2);
+    color: var(--danger);
+    border-radius: 3px;
+    padding: 1px 3px;
+    font-weight: 600;
+    border-bottom: 2px solid var(--danger);
+  }
+
+  /* ===== ERROR TOAST ===== */
+  .toast {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: #1e2235;
+    border: 1px solid rgba(255,75,110,0.4);
+    color: var(--danger);
+    padding: 12px 20px;
+    border-radius: 100px;
+    font-size: 13.5px;
+    font-weight: 500;
+    z-index: 1000;
+    transition: transform 0.3s ease;
+    white-space: nowrap;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .toast.show { transform: translateX(-50%) translateY(0); }
+
+  /* ===== FOOTER ===== */
+  footer {
+    text-align: center;
+    margin-top: 60px;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-family: var(--font-body);
+    letter-spacing: 0.05em;
+  }
+
+  /* ===== ANIMATIONS ===== */
+  @keyframes fadeDown {
+    from { opacity: 0; transform: translateY(-16px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(16px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(-12px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  /* ===== SCROLLBAR ===== */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--surface2); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* ===== MOBILE ===== */
+  @media (max-width: 600px) {
+    .page-wrap { padding: 24px 16px 60px; }
+    .verdict-banner { flex-direction: column; gap: 12px; padding: 22px 20px; }
+    .verdict-text h2 { font-size: 1.5rem; }
+    .card { padding: 20px; }
+    h1 { font-size: 2rem; }
+  }
+
+  /* delay stagger for cards */
+  .card:nth-child(1) { animation-delay: 0.1s; }
+  .card:nth-child(2) { animation-delay: 0.2s; }
+  .card:nth-child(3) { animation-delay: 0.3s; }
+
+  .match-item:nth-child(1) { animation-delay: 0.05s; }
+  .match-item:nth-child(2) { animation-delay: 0.10s; }
+  .match-item:nth-child(3) { animation-delay: 0.15s; }
+  .match-item:nth-child(4) { animation-delay: 0.20s; }
+  .match-item:nth-child(5) { animation-delay: 0.25s; }
+</style>
+</head>
+<body>
+
+<div class="page-wrap">
+
+  <!-- HEADER -->
+  <header>
+    <div class="header-badge"><span class="dot"></span> Medical Underwriting Tool</div>
+    <h1>Insurance <span>Rejection</span> Checker</h1>
+    <p class="subtitle">Paste medical history text or upload a document to detect rejection-trigger conditions.</p>
+  </header>
+
+  <!-- INPUT CARD -->
+  <div class="card text-section" style="animation-delay:0.1s">
+    <div class="card-title">Enter Medical History</div>
+
+    <textarea
+      id="textInput"
+      placeholder="Type or paste medical conditions, diagnoses, prescription notes, discharge summaries...
+
+Examples: Patient has DM Type 2, HTN, and elevated cholesterol. History of CAD and CABG in 2019. Currently on insulin..."
+      rows="6"
+    ></textarea>
+
+    <div class="or-divider">or upload file</div>
+
+    <!-- DROPZONE -->
+    <div class="dropzone" id="dropzone">
+      <input type="file" id="fileInput" accept=".jpg,.jpeg,.png,.pdf" />
+      <span class="drop-icon">📄</span>
+      <div class="drop-text"><strong>Browse files</strong> or drag & drop here</div>
+      <div class="drop-formats">Supported: JPG · PNG · PDF</div>
+    </div>
+
+    <div class="file-preview" id="filePreview">
+      <span>📎</span>
+      <span id="fileName"></span>
+      <button class="remove-file" id="removeFile" title="Remove file">✕</button>
+    </div>
+
+    <!-- OCR Progress -->
+    <div class="ocr-progress" id="ocrProgress">
+      <div class="ocr-progress-label">
+        <span>Extracting text via OCR…</span>
+        <span id="ocrPct">0%</span>
+      </div>
+      <div class="progress-bar-wrap">
+        <div class="progress-bar-fill" id="progressFill"></div>
+      </div>
+    </div>
+
+    <!-- CTA -->
+    <button class="btn-analyze" id="analyzeBtn">
+      <div class="spinner"></div>
+      <span class="btn-text">🔍 &nbsp;Analyze for Rejection Conditions</span>
+    </button>
+  </div>
+
+  <!-- RESULTS -->
+  <div class="results-section" id="results">
+
+    <!-- Verdict -->
+    <div id="verdictBanner" class="verdict-banner">
+      <div class="verdict-icon" id="verdictIcon"></div>
+      <div class="verdict-text">
+        <h2 id="verdictTitle"></h2>
+        <p id="verdictSub"></p>
+      </div>
+    </div>
+
+    <!-- Combo warning if applicable -->
+    <div class="combo-warning" id="comboWarning" style="display:none">
+      <div class="combo-warning-icon">⚠️</div>
+      <div class="combo-warning-body">
+        <h4>Multi-Condition Combination Trigger</h4>
+        <p>3 or more metabolic risk factors detected. Insurance policies typically reject on this combination.</p>
+        <div class="combo-pills" id="comboPills"></div>
+      </div>
+    </div>
+
+    <!-- Matched diseases -->
+    <div class="card" id="matchesCard" style="display:none">
+      <div class="card-title">Matched Rejection Conditions</div>
+      <div class="matches-grid" id="matchesGrid"></div>
+    </div>
+
+    <!-- Highlighted text -->
+    <div class="card extracted-section">
+      <div class="card-title">Analyzed Text <span style="color:var(--text-dim);font-weight:400;font-size:10px;margin-left:6px">(matched terms highlighted)</span></div>
+      <div id="highlightedText"></div>
+    </div>
+
+  </div>
+
+</div>
+
+<!-- FOOTER -->
+<footer>MediCheck v1.0 · Frontend-only · No data is uploaded or stored</footer>
+
+<!-- ERROR TOAST -->
+<div class="toast" id="toast">⚠️ <span id="toastMsg"></span></div>
+
+<script>
+/* ============================================================
+   REJECTION DISEASE DATABASE
+   ============================================================ */
+const REJECTION_DB = [
+
+  // ── CANCERS ──────────────────────────────────────────────
+  { id: 'cancer', name: 'Cancer', category: 'Cancers', icon: '🔴',
+    aliases: ['cancer','carcinoma','malignancy','malignant','tumor','tumour','sarcoma','lymphoma','leukemia','leukaemia','melanoma','oncology','metastasis','metastatic','neoplasm','neoplasia'] },
+
+  // ── CARDIOVASCULAR ────────────────────────────────────────
+  { id: 'cabg', name: 'CABG / Bypass Surgery', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['cabg','bypass surgery','coronary bypass','coronary artery bypass','open heart surgery','bypass graft'] },
+  { id: 'ptca', name: 'PTCA / Angioplasty', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['ptca','angioplasty','coronary angioplasty','stenting','stent placement','balloon angioplasty','percutaneous coronary'] },
+  { id: 'cad', name: 'Coronary Artery Disease (CAD)', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['cad','coronary artery disease','ischemic heart disease','ischaemic heart disease','coronary heart disease','coronary disease'] },
+  { id: 'mi', name: 'Heart Attack / Myocardial Infarction', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['heart attack','myocardial infarction','mi','ami','acute mi','stemi','nstemi','cardiac arrest','myocardial infarct'] },
+  { id: 'valve', name: 'Valve Disease', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['valve disease','valvular disease','aortic stenosis','aortic regurgitation','mitral stenosis','mitral regurgitation','valve replacement','valvular heart','mitral valve','aortic valve','tricuspid valve'] },
+  { id: 'hf', name: 'Heart Failure', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['heart failure','cardiac failure','congestive heart failure','chf','left ventricular failure','lvf','right heart failure','systolic failure','diastolic failure'] },
+  { id: 'cardiomyopathy', name: 'Cardiomyopathy', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['cardiomyopathy','dilated cardiomyopathy','hypertrophic cardiomyopathy','restrictive cardiomyopathy','dcm','hcm'] },
+  { id: 'cardiac_hypertrophy', name: 'Cardiac Hypertrophy', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['cardiac hypertrophy','left ventricular hypertrophy','lvh','right ventricular hypertrophy','ventricular hypertrophy','enlarged heart'] },
+  { id: 'pacemaker', name: 'Pacemaker Implantation', category: 'Cardiovascular Disorders', icon: '❤️',
+    aliases: ['pacemaker','pacemaker implantation','implantable defibrillator','icd','cardiac resynchronization','crt','pacing device'] },
+
+  // ── BRAIN / SPINAL CORD ───────────────────────────────────
+  { id: 'stroke', name: 'Stroke / Haemorrhage / CVA', category: 'Brain & Spinal Cord Disorders', icon: '🧠',
+    aliases: ['stroke','cva','cerebrovascular accident','cerebrovascular disease','haemorrhage','hemorrhage','intracranial bleed','brain bleed','subarachnoid hemorrhage','subdural hematoma','tia','transient ischemic attack'] },
+  { id: 'paralysis', name: 'Paralysis', category: 'Brain & Spinal Cord Disorders', icon: '🧠',
+    aliases: ['paralysis','paraplegia','quadriplegia','tetraplegia','hemiplegia','hemiparesis','monoplegia','plegia','paresis','spinal cord injury'] },
+  { id: 'ms', name: 'Multiple Sclerosis', category: 'Brain & Spinal Cord Disorders', icon: '🧠',
+    aliases: ['multiple sclerosis','ms ','relapsing remitting','rrms','secondary progressive ms','primary progressive ms','demyelinating disease'] },
+  { id: 'epilepsy', name: 'Epilepsy / Seizure Disorder', category: 'Brain & Spinal Cord Disorders', icon: '🧠',
+    aliases: ['epilepsy','seizure','convulsions','convulsion','seizure disorder','grand mal','tonic clonic','absence seizure','focal seizure','generalized seizure'] },
+  { id: 'brain_tumor', name: 'Brain Tumour', category: 'Brain & Spinal Cord Disorders', icon: '🧠',
+    aliases: ['brain tumour','brain tumor','intracranial tumor','glioma','meningioma','glioblastoma','astrocytoma','cranial tumor','brain mass'] },
+  { id: 'ataxia', name: 'Ataxia / Chorea (movement disorder)', category: 'Brain & Spinal Cord Disorders', icon: '🧠',
+    aliases: ['ataxia','chorea','cerebellar ataxia','huntington','dyskinesia','tardive dyskinesia','dystonia','tremor disorder','balance disorder'] },
+
+  // ── NEUROMUSCULAR ─────────────────────────────────────────
+  { id: 'mnd', name: 'Motor Neurone Disease', category: 'Neuromuscular Disorders', icon: '🔬',
+    aliases: ['motor neurone disease','motor neuron disease','mnd','als','amyotrophic lateral sclerosis','lou gehrig','spinal muscular atrophy','sma'] },
+  { id: 'muscular_dystrophy', name: 'Muscular Dystrophy', category: 'Neuromuscular Disorders', icon: '🔬',
+    aliases: ['muscular dystrophy','duchenne','becker dystrophy','limb girdle dystrophy','myotonic dystrophy','facioscapulohumeral'] },
+  { id: 'cerebral_palsy', name: 'Cerebral Palsy', category: 'Neuromuscular Disorders', icon: '🔬',
+    aliases: ['cerebral palsy','cp ','spastic diplegia','spastic hemiplegia','spastic quadriplegia'] },
+  { id: 'nerve_wasting', name: 'Muscle / Nerve Wasting Disorder', category: 'Neuromuscular Disorders', icon: '🔬',
+    aliases: ['muscle wasting','nerve wasting','neuropathy','peripheral neuropathy','neuromuscular disease','myopathy','muscle atrophy','peripheral nerve disease'] },
+
+  // ── LUNG ──────────────────────────────────────────────────
+  { id: 'copd', name: 'COPD', category: 'Chronic Lung Disease', icon: '🫁',
+    aliases: ['copd','chronic obstructive pulmonary disease','emphysema','chronic bronchitis','obstructive lung disease','chronic airway disease'] },
+  { id: 'ild', name: 'Interstitial Lung Disease (ILD)', category: 'Chronic Lung Disease', icon: '🫁',
+    aliases: ['ild','interstitial lung disease','pulmonary fibrosis','idiopathic pulmonary fibrosis','ipf','fibrosing alveolitis','lung fibrosis'] },
+  { id: 'osa', name: 'Obstructive Sleep Apnoea (OSA)', category: 'Chronic Lung Disease', icon: '🫁',
+    aliases: ['osa','obstructive sleep apnoea','obstructive sleep apnea','sleep apnea','sleep apnoea','cpap','sleep disordered breathing'] },
+
+  // ── LIVER ─────────────────────────────────────────────────
+  { id: 'hep_b', name: 'Hepatitis B', category: 'Chronic Liver Disease', icon: '🟡',
+    aliases: ['hepatitis b','hbv','hbsag positive','hep b','chronic hepatitis b'] },
+  { id: 'hep_c', name: 'Hepatitis C', category: 'Chronic Liver Disease', icon: '🟡',
+    aliases: ['hepatitis c','hcv','hep c','chronic hepatitis c'] },
+  { id: 'chronic_hepatitis', name: 'Chronic Hepatitis', category: 'Chronic Liver Disease', icon: '🟡',
+    aliases: ['chronic hepatitis','autoimmune hepatitis','chronic active hepatitis','chronic liver inflammation'] },
+  { id: 'cirrhosis', name: 'Cirrhosis', category: 'Chronic Liver Disease', icon: '🟡',
+    aliases: ['cirrhosis','liver cirrhosis','hepatic cirrhosis','portal hypertension','ascites','fibrotic liver','hepatic fibrosis'] },
+  { id: 'liver_failure', name: 'Liver Failure', category: 'Chronic Liver Disease', icon: '🟡',
+    aliases: ['liver failure','hepatic failure','acute liver failure','fulminant hepatic failure','end stage liver disease','esld'] },
+
+  // ── KIDNEY ────────────────────────────────────────────────
+  { id: 'diabetic_kidney', name: 'Diabetic / Hypertensive Kidney Disease', category: 'Chronic Kidney Disease', icon: '🫘',
+    aliases: ['diabetic nephropathy','hypertensive nephropathy','diabetic kidney disease','renal disease','chronic kidney disease','ckd'] },
+  { id: 'nephrotic', name: 'Nephrotic / Nephritic Syndrome', category: 'Chronic Kidney Disease', icon: '🫘',
+    aliases: ['nephrotic syndrome','nephritic syndrome','proteinuria','glomerulonephritis','membranous nephropathy','focal segmental glomerulosclerosis','fsgs'] },
+  { id: 'kidney_failure', name: 'Kidney Failure', category: 'Chronic Kidney Disease', icon: '🫘',
+    aliases: ['kidney failure','renal failure','end stage renal disease','esrd','dialysis','haemodialysis','hemodialysis','peritoneal dialysis','renal replacement'] },
+  { id: 'polycystic_kidney', name: 'Polycystic Kidney', category: 'Chronic Kidney Disease', icon: '🫘',
+    aliases: ['polycystic kidney','pkd','adpkd','autosomal dominant polycystic','polycystic renal'] },
+
+  // ── PANCREATITIS ──────────────────────────────────────────
+  { id: 'pancreatitis', name: 'Pancreatitis', category: 'Pancreatic Disease', icon: '🟠',
+    aliases: ['pancreatitis','chronic pancreatitis','acute pancreatitis','exocrine pancreatic insufficiency','pancreatic disease'] },
+
+  // ── AUTOIMMUNE ────────────────────────────────────────────
+  { id: 'sle', name: 'Systemic Lupus Erythematosus (SLE)', category: 'Autoimmune Disorders', icon: '🦋',
+    aliases: ['sle','systemic lupus erythematosus','lupus','lupus erythematosus','discoid lupus'] },
+  { id: 'ra', name: 'Rheumatoid Arthritis', category: 'Autoimmune Disorders', icon: '🦋',
+    aliases: ['rheumatoid arthritis','ra ','seronegative arthritis','juvenile idiopathic arthritis','jia'] },
+  { id: 'as', name: 'Ankylosing Spondylitis', category: 'Autoimmune Disorders', icon: '🦋',
+    aliases: ['ankylosing spondylitis','as ','axial spondyloarthritis','spondyloarthropathy','sacroiliitis'] },
+  { id: 'ibd', name: 'Inflammatory Bowel Disease', category: 'Autoimmune Disorders', icon: '🦋',
+    aliases: ['inflammatory bowel disease','ibd','crohn','crohn\'s disease','ulcerative colitis','uc '] },
+
+  // ── GLANDULAR / GROWTH ────────────────────────────────────
+  { id: 'pituitary', name: 'Pituitary / Adrenal / Parathyroid Disorder', category: 'Glandular Disorders', icon: '🔵',
+    aliases: ['pituitary','pituitary tumor','adrenal disorder','cushings','cushing\'s disease','addison\'s disease','hyperparathyroidism','hypoparathyroidism','acromegaly','panhypopituitarism','growth hormone deficiency','growth retardation','dwarfism','cretinism','mental retardation gland'] },
+
+  // ── BLOOD ─────────────────────────────────────────────────
+  { id: 'sickle_cell', name: 'Sickle Cell Disease', category: 'Blood Disorders', icon: '🩸',
+    aliases: ['sickle cell','sickle cell disease','sickle cell anemia','sickle cell anaemia','haemolytic anaemia','hemolytic anemia','sickling disorder'] },
+  { id: 'thalassemia', name: 'Thalassemia Major', category: 'Blood Disorders', icon: '🩸',
+    aliases: ['thalassemia major','thalassaemia major','beta thalassemia','alpha thalassemia','haemoglobinopathy','hemoglobinopathy'] },
+  { id: 'spherocytosis', name: 'Spherocytosis', category: 'Blood Disorders', icon: '🩸',
+    aliases: ['spherocytosis','hereditary spherocytosis','haemolytic disorder'] },
+  { id: 'haemophilia', name: 'Haemophilia', category: 'Blood Disorders', icon: '🩸',
+    aliases: ['haemophilia','hemophilia','clotting disorder','coagulation disorder','factor viii deficiency','factor ix deficiency','bleeding disorder','von willebrand'] },
+  { id: 'bone_marrow', name: 'Bone Marrow Disorder', category: 'Blood Disorders', icon: '🩸',
+    aliases: ['bone marrow','bone marrow disorder','aplastic anemia','aplastic anaemia','myelodysplastic','mds','myelofibrosis','bone marrow failure'] },
+
+  // ── DIABETES (INSULIN / TYPE 1) ───────────────────────────
+  { id: 'dm_insulin', name: 'Diabetes on Insulin / Type 1 DM', category: 'Diabetes Mellitus', icon: '💉',
+    aliases: ['insulin dependent','type 1 diabetes','type i diabetes','juvenile diabetes','t1dm','t1d','diabetes on insulin','on insulin','insulin therapy'] },
+];
+
+/* ── COMBO RISK FACTORS (3+ = rejected) ──────────────────── */
+const COMBO_FACTORS = [
+  { id: 'dm', label: 'Diabetes Mellitus',
+    aliases: ['diabetes','dm ','diabetes mellitus','diabetic','blood sugar','hyperglycemia','hyperglycaemia','t2dm','type 2 diabetes','type ii diabetes','pre-diabetes','prediabetes'] },
+  { id: 'htn', label: 'Hypertension',
+    aliases: ['hypertension','htn','high blood pressure','elevated bp','bp high','systemic hypertension','arterial hypertension','stage 1 hypertension','stage 2 hypertension'] },
+  { id: 'lipid', label: 'Lipid Disorder',
+    aliases: ['dyslipidemia','dyslipidaemia','hyperlipidemia','hyperlipidaemia','high cholesterol','hypercholesterolemia','elevated ldl','high triglycerides','hypertriglyceridemia','lipid disorder','lipid abnormality','statin'] },
+  { id: 'obesity', label: 'Obesity / High BMI',
+    aliases: ['obesity','obese','high bmi','overweight','morbid obesity','bmi over','bmi above','bmi more than','central obesity','abdominal obesity'] },
+  { id: 'smoking', label: 'Smoking',
+    aliases: ['smoking','smoker','cigarette','tobacco','nicotine','active smoker','chronic smoker','heavy smoker','pack year','pack years'] },
+];
+
+/* ============================================================
+   ABBREVIATION EXPANSION MAP
+   ============================================================ */
+const ABBR_MAP = {
+  'dm': 'diabetes mellitus',
+  'htn': 'hypertension',
+  'cad': 'coronary artery disease',
+  'cabg': 'coronary artery bypass graft',
+  'ptca': 'angioplasty',
+  'copd': 'chronic obstructive pulmonary disease',
+  'ild': 'interstitial lung disease',
+  'osa': 'obstructive sleep apnea',
+  'cva': 'cerebrovascular accident',
+  'mi': 'myocardial infarction',
+  'chf': 'congestive heart failure',
+  'hf': 'heart failure',
+  'ms': 'multiple sclerosis',
+  'sle': 'systemic lupus erythematosus',
+  'ra': 'rheumatoid arthritis',
+  'as': 'ankylosing spondylitis',
+  'ibd': 'inflammatory bowel disease',
+  'mnd': 'motor neurone disease',
+  'als': 'amyotrophic lateral sclerosis',
+  'ckd': 'chronic kidney disease',
+  'esrd': 'end stage renal disease',
+  'pkd': 'polycystic kidney disease',
+  'hbv': 'hepatitis b',
+  'hcv': 'hepatitis c',
+  'lvh': 'left ventricular hypertrophy',
+  'af': 'atrial fibrillation',
+  'icd': 'implantable cardioverter defibrillator',
+  'mri': 'magnetic resonance imaging',
+  't1dm': 'type 1 diabetes',
+  't2dm': 'type 2 diabetes',
+};
+
+/* ============================================================
+   MATCHING ENGINE
+   ============================================================ */
+
+// Build Fuse index
+const allSearchItems = [];
+[...REJECTION_DB, ...COMBO_FACTORS].forEach(entry => {
+  entry.aliases.forEach(alias => {
+    allSearchItems.push({ alias: alias.trim().toLowerCase(), entry });
+  });
+});
+
+const fuse = new Fuse(allSearchItems, {
+  keys: ['alias'],
+  threshold: 0.35,
+  includeScore: true,
+  minMatchCharLength: 3,
+});
+
+/**
+ * Main analysis function
+ * @param {string} text – raw input
+ * @returns {{ matches, comboMatches, rejected }}
+ */
+function analyzeText(text) {
+  const lowerText = text.toLowerCase();
+
+  // Expand abbreviations in a copy of the text for matching
+  let expandedText = lowerText;
+  Object.entries(ABBR_MAP).forEach(([abbr, full]) => {
+    const re = new RegExp(`\\b${abbr}\\b`, 'gi');
+    expandedText = expandedText.replace(re, `${abbr} ${full}`);
+  });
+
+  // Split into tokens (words + bi/trigrams for fuzzy matching)
+  const words = expandedText.match(/[a-z]+(?:['\-]?[a-z]+)*/g) || [];
+  const tokens = new Set();
+  words.forEach((w, i) => {
+    tokens.add(w);
+    if (words[i + 1]) tokens.add(`${w} ${words[i+1]}`);
+    if (words[i + 1] && words[i + 2]) tokens.add(`${w} ${words[i+1]} ${words[i+2]}`);
+    if (words[i + 1] && words[i + 2] && words[i + 3]) tokens.add(`${w} ${words[i+1]} ${words[i+2]} ${words[i+3]}`);
+  });
+
+  // Also do direct substring search for each known alias
+  const directHits = new Map(); // entryId → {entry, term, score}
+
+  [...REJECTION_DB, ...COMBO_FACTORS].forEach(entry => {
+    const id = entry.id;
+    if (directHits.has(id)) return;
+    for (const alias of entry.aliases) {
+      const clean = alias.trim().toLowerCase();
+      if (expandedText.includes(clean)) {
+        directHits.set(id, { entry, term: clean, score: 1.0 });
+        break;
+      }
+    }
+  });
+
+  // Fuzzy search over tokens
+  const fuzzyHits = new Map();
+  for (const token of tokens) {
+    if (token.length < 3) continue;
+    const results = fuse.search(token);
+    results.forEach(({ item, score }) => {
+      const conf = 1 - score;
+      if (conf < 0.55) return;
+      const id = item.entry.id;
+      const existing = fuzzyHits.get(id);
+      if (!existing || conf > existing.score) {
+        fuzzyHits.set(id, { entry: item.entry, term: token, score: conf });
+      }
+    });
+  }
+
+  // Merge: direct hits override fuzzy
+  const merged = new Map(fuzzyHits);
+  directHits.forEach((v, k) => merged.set(k, v));
+
+  // Separate rejection diseases vs combo factors
+  const rejectionMatches = [];
+  const comboMatches = [];
+  const comboFactorIds = new Set(COMBO_FACTORS.map(c => c.id));
+  const rejectionIds = new Set(REJECTION_DB.map(r => r.id));
+
+  merged.forEach((hit, id) => {
+    if (rejectionIds.has(id)) rejectionMatches.push(hit);
+    else if (comboFactorIds.has(id)) comboMatches.push(hit);
+  });
+
+  const comboTriggered = comboMatches.length >= 3;
+  const rejected = rejectionMatches.length > 0 || comboTriggered;
+
+  return { rejectionMatches, comboMatches, comboTriggered, rejected };
+}
+
+/**
+ * Highlight matched terms in original text
+ */
+function highlightText(text, matches, comboMatches) {
+  let result = text;
+
+  // Collect all matched aliases to highlight
+  const termsToHighlight = new Set();
+
+  const allMatches = [...matches, ...comboMatches];
+  allMatches.forEach(({ entry, term }) => {
+    // Add both the found term and the original aliases
+    termsToHighlight.add(term);
+    const allAliases = entry.aliases || [];
+    allAliases.forEach(a => {
+      if (text.toLowerCase().includes(a.toLowerCase())) {
+        termsToHighlight.add(a);
+      }
+    });
+  });
+
+  // Sort by length descending to match longer phrases first
+  const sorted = [...termsToHighlight].sort((a, b) => b.length - a.length);
+
+  // Escape HTML first
+  let escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  sorted.forEach(term => {
+    if (!term || term.length < 2) return;
+    const re = new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+    escaped = escaped.replace(re, '<mark>$1</mark>');
+  });
+
+  return escaped;
+}
+
+/* ============================================================
+   FILE HANDLING + OCR
+   ============================================================ */
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let extractedFileText = '';
+let activeFile = null;
+
+async function extractTextFromFile(file) {
+  const ext = file.name.split('.').pop().toLowerCase();
+
+  if (ext === 'pdf') {
+    return await extractFromPDF(file);
+  } else if (['jpg', 'jpeg', 'png'].includes(ext)) {
+    return await extractFromImage(file);
+  } else {
+    throw new Error('Unsupported file type. Please upload JPG, PNG, or PDF.');
+  }
+}
+
+async function extractFromPDF(file) {
+  showOCRProgress(true, 'Reading PDF…', 10);
+  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getPDF({ data: arrayBuffer }).promise;
+  let fullText = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const pageText = content.items.map(item => item.str).join(' ');
+    fullText += pageText + '\n';
+    const pct = Math.round((i / pdf.numPages) * 100);
+    showOCRProgress(true, `Reading PDF page ${i}/${pdf.numPages}…`, pct);
+  }
+
+  // If PDF has no embedded text, fall back to OCR
+  if (fullText.trim().length < 20) {
+    return await ocrPDFAsImage(file);
+  }
+
+  showOCRProgress(false);
+  return fullText;
+}
+
+async function ocrPDFAsImage(file) {
+  // Render first page as canvas then OCR
+  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDoc({ data: arrayBuffer }).promise;
+  const page = await pdf.getPage(1);
+  const viewport = page.getViewport({ scale: 2.0 });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  const ctx = canvas.getContext('2d');
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  return await runTesseract(canvas);
+}
+
+async function extractFromImage(file) {
+  return await runTesseract(file);
+}
+
+async function runTesseract(source) {
+  showOCRProgress(true, 'Running OCR…', 5);
+  const worker = await Tesseract.createWorker('eng', 1, {
+    logger: m => {
+      if (m.status === 'recognizing text') {
+        const pct = Math.round((m.progress || 0) * 100);
+        showOCRProgress(true, `OCR in progress…`, pct);
+      }
+    }
+  });
+  const { data: { text } } = await worker.recognize(source);
+  await worker.terminate();
+  showOCRProgress(false);
+  return text;
+}
+
+function showOCRProgress(show, label = '', pct = 0) {
+  const el = document.getElementById('ocrProgress');
+  const fill = document.getElementById('progressFill');
+  const pctLabel = document.getElementById('ocrPct');
+  el.classList.toggle('show', show);
+  if (show) {
+    pctLabel.textContent = `${pct}%`;
+    fill.style.width = `${pct}%`;
+  }
+}
+
+/* ============================================================
+   RENDER RESULTS
+   ============================================================ */
+function renderResults(text, analysis) {
+  const { rejectionMatches, comboMatches, comboTriggered, rejected } = analysis;
+
+  // Show results section
+  document.getElementById('results').classList.add('show');
+
+  // Verdict banner
+  const banner = document.getElementById('verdictBanner');
+  banner.className = 'verdict-banner ' + (rejected ? 'rejected' : 'approved');
+  document.getElementById('verdictIcon').textContent = rejected ? '❌' : '✅';
+  document.getElementById('verdictTitle').textContent = rejected
+    ? 'Rejection Disease Found'
+    : 'No Rejection Disease Found';
+  document.getElementById('verdictSub').textContent = rejected
+    ? `${rejectionMatches.length} direct rejection condition(s) detected${comboTriggered ? ' + multi-condition combination trigger' : ''}.`
+    : 'No rejection-trigger conditions were detected in the provided medical history.';
+
+  // Combo warning
+  const comboWarningEl = document.getElementById('comboWarning');
+  const comboPillsEl = document.getElementById('comboPills');
+  if (comboTriggered) {
+    comboWarningEl.style.display = 'flex';
+    comboPillsEl.innerHTML = comboMatches.map(m =>
+      `<span class="combo-pill">${m.entry.label || m.entry.name}</span>`
+    ).join('');
+  } else {
+    comboWarningEl.style.display = 'none';
+  }
+
+  // Matches list
+  const matchesCard = document.getElementById('matchesCard');
+  const matchesGrid = document.getElementById('matchesGrid');
+  if (rejectionMatches.length > 0) {
+    matchesCard.style.display = 'block';
+    matchesGrid.innerHTML = rejectionMatches.map((m, i) => {
+      const conf = m.score;
+      const confClass = conf >= 0.9 ? 'confidence-high' : conf >= 0.7 ? 'confidence-medium' : 'confidence-low';
+      const confLabel = conf >= 0.9 ? 'Exact' : conf >= 0.7 ? `${Math.round(conf * 100)}%` : `Fuzzy ${Math.round(conf * 100)}%`;
+      return `
+        <div class="match-item" style="animation-delay:${i * 0.06}s">
+          <div class="match-item-icon">${m.entry.icon || '⚕️'}</div>
+          <div class="match-item-body">
+            <div class="match-disease">${m.entry.name}</div>
+            <div class="match-category">${m.entry.category}</div>
+            ${m.term !== m.entry.id ? `<div class="match-found-text">Found via: <span class="found-word">"${m.term}"</span></div>` : ''}
+          </div>
+          <span class="confidence-badge ${confClass}">${confLabel}</span>
+        </div>
+      `;
+    }).join('');
+  } else {
+    matchesCard.style.display = 'none';
+  }
+
+  // Highlighted text
+  const allMatchesForHighlight = [...rejectionMatches, ...comboMatches];
+  const highlighted = highlightText(text, allMatchesForHighlight, []);
+  document.getElementById('highlightedText').innerHTML = highlighted || '<em style="color:var(--text-dim)">No text to display.</em>';
+
+  // Scroll to results
+  setTimeout(() => {
+    document.getElementById('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 100);
+}
+
+/* ============================================================
+   UI INTERACTIONS
+   ============================================================ */
+
+// Dropzone drag events
+const dropzone = document.getElementById('dropzone');
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag-over'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file) handleFileSelect(file);
+});
+
+document.getElementById('fileInput').addEventListener('change', e => {
+  if (e.target.files[0]) handleFileSelect(e.target.files[0]);
+});
+
+function handleFileSelect(file) {
+  const allowed = ['jpg', 'jpeg', 'png', 'pdf'];
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (!allowed.includes(ext)) {
+    showToast('Invalid file type. Please upload JPG, PNG, or PDF.');
+    return;
+  }
+  activeFile = file;
+  extractedFileText = '';
+  document.getElementById('fileName').textContent = file.name;
+  document.getElementById('filePreview').classList.add('show');
+}
+
+document.getElementById('removeFile').addEventListener('click', () => {
+  activeFile = null;
+  extractedFileText = '';
+  document.getElementById('fileInput').value = '';
+  document.getElementById('filePreview').classList.remove('show');
+});
+
+// Analyze button
+document.getElementById('analyzeBtn').addEventListener('click', async () => {
+  const textInput = document.getElementById('textInput').value.trim();
+
+  if (!textInput && !activeFile) {
+    showToast('Please enter text or upload a file first.');
+    return;
+  }
+
+  setLoading(true);
+
+  try {
+    let analysisText = textInput;
+
+    if (activeFile) {
+      const fileText = await extractTextFromFile(activeFile);
+      extractedFileText = fileText;
+      analysisText = (textInput ? textInput + '\n' : '') + fileText;
+    }
+
+    if (!analysisText.trim()) {
+      showToast('No readable text found. Try a clearer image or enter text manually.');
+      setLoading(false);
+      return;
+    }
+
+    const analysis = analyzeText(analysisText);
+    renderResults(analysisText, analysis);
+
+  } catch (err) {
+    console.error(err);
+    showToast(err.message || 'An error occurred during analysis.');
+  } finally {
+    setLoading(false);
+  }
+});
+
+function setLoading(on) {
+  const btn = document.getElementById('analyzeBtn');
+  btn.disabled = on;
+  btn.classList.toggle('loading', on);
+}
+
+function showToast(msg) {
+  const toast = document.getElementById('toast');
+  document.getElementById('toastMsg').textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 4000);
+}
+</script>
+</body>
+</html>
